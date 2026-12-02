@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>컬렉사 거래소 · 시계 매물과 국내 실거래 시세</title>
+<meta name="description" content="개인·인증 협력사 시계 매물을 브랜드·연식·구성품으로 골라 보고, 회원이 실제로 사고판 가격으로 만든 국내 실거래 시세를 확인하세요.">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a href="#/" class="brand"><img src="logo.png" alt="컬렉사 COLLECSA"></a>
+    <nav class="nav">
+      <a href="#/" data-nav="list">매물</a>
+      <a href="#/price" data-nav="price">시세</a>
+      <a href="#/new" data-nav="new">매물 등록</a>
+      <a href="https://cafe.naver.com/collecsa" target="_blank" rel="noopener">카페</a>
+    </nav>
+    <div class="me" id="me"></div>
+  </div>
+</header>
+<main id="app" class="wrap"><div class="empty" style="margin-top:40px">불러오는 중…</div></main>
+<footer class="foot">
+  <div class="wrap">
+    <p><strong>컬렉사</strong>는 통신판매중개자이며 거래 당사자가 아닙니다. 매물 정보와 거래 책임은 판매자에게 있습니다. 컬렉사는 감정을 직접 하지 않습니다.</p>
+    <p>주식회사 디바이오랩스 · 대표 송대종 · 사업자등록번호 641-81-03694 · 통신판매업신고 제2025-서울송파-2184호</p>
+    <p>서울특별시 송파구 송파대로 260, 1217호 · 고객센터 1551-0289 · dbiolabs@naver.com</p>
+  </div>
+</footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="catalog.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
