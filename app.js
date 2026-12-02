@@ -28,14 +28,21 @@
     return Math.round(s / 86400) + '일 전';
   };
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2800); }
+  const hasKo = (t) => /[\uac00-\ud7a3]/.test(t || '');
   const errMsg = (e) => {
     const m = (e && (e.message || e.error_description)) || String(e || '');
     if (/Invalid login credentials/i.test(m)) return '이메일 또는 비밀번호가 맞지 않아요';
     if (/Email not confirmed/i.test(m)) return '메일함에서 가입 확인 메일의 링크를 먼저 눌러 주세요';
     if (/already registered|already been registered/i.test(m)) return '이미 가입한 이메일이에요';
-    if (/rate limit/i.test(m)) return '잠시 뒤에 다시 시도해 주세요 (요청이 많아요)';
-    if (/Password should be/i.test(m)) return '비밀번호는 6자 이상이에요';
-    return m || '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요';
+    if (/rate limit|too many/i.test(m)) return '잠시 뒤에 다시 시도해 주세요 (요청이 많아요)';
+    if (/Password should|weak password/i.test(m)) return '비밀번호가 너무 쉬워요. 8자 이상, 영문과 숫자를 섞어 주세요';
+    if (/Database error saving new user|duplicate key|profiles_nick/i.test(m)) return '가입 중 문제가 생겼어요. 닉네임을 바꿔 다시 시도해 주세요';
+    if (/mime|file size|Payload too large|exceeded the maximum/i.test(m)) return '사진은 5MB 이하의 jpg·png 파일만 올릴 수 있어요';
+    if (/row-level security|permission denied/i.test(m)) return '이 작업을 할 권한이 없어요';
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return '인터넷 연결을 확인하고 다시 시도해 주세요';
+    if (hasKo(m)) return m;   // 서버 규칙이 보낸 한국어 안내
+    console.warn('오류 원문:', m);
+    return '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요';
   };
   const findRef = (ref) => {
     const q = String(ref || '').trim().toUpperCase();
@@ -57,7 +64,7 @@
     id: r.id, kind: r.kind, sellerId: r.seller_id, brand: r.brand, model: r.model, ref: r.ref, year: r.year,
     retail: r.retail, price: r.price, box: r.box, papers: r.papers, condition: r.condition, polished: r.polished,
     service: r.service, trade: r.trade || [], region: r.region, contact: r.contact, desc: r.description,
-    photos: r.photos || [], status: r.status, premium: r.premium, hidden: r.hidden,
+    photos: r.photos || [], status: r.status, premium: r.premium, hidden: r.hidden, deleted: r.deleted,
     soldPrice: r.sold_price, soldAt: ms(r.sold_at), createdAt: ms(r.created_at), bumpedAt: ms(r.bumped_at)
   });
   const toRow = (d) => ({
@@ -70,8 +77,8 @@
     S.user = data.session ? data.session.user : null;
     S.profile = null;
     if (S.user) {
-      const { data: p } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
-      S.profile = p || null;
+      const { data: p } = await sb.rpc('my_profile');
+      S.profile = (p && p[0]) || null;
     }
   }
   async function loadAll(force) {
@@ -81,13 +88,13 @@
       sb.from('profiles').select('id,nick,type,verified,biz_name').limit(5000),
       sb.from('trades').select('*').limit(5000)
     ]);
-    if (l.error) throw l.error;
+    if (l.error) throw l.error; if (p.error) throw p.error; if (t.error) throw t.error;
     S.listings = (l.data || []).map(fromRow);
     S.profiles = new Map((p.data || []).map(x => [x.id, x]));
     S.trades = t.data || [];
     S.loadedAt = Date.now();
   }
-  const listings = () => S.listings.filter(l => !l.hidden || (S.user && l.sellerId === S.user.id));
+  const listings = () => S.listings.filter(l => !l.deleted && (!l.hidden || (S.user && l.sellerId === S.user.id)));
   const seller = (l) => S.profiles.get(l.sellerId) || { nick: '알 수 없음', type: '개인' };
   const me = () => S.profile;
   const isAdmin = () => !!(S.profile && S.profile.is_admin);
@@ -182,7 +189,7 @@
     const allBtn = (group, set) => `<button type="button" class="fbtn ${set.size ? '' : 'on'}" data-g="${group}" data-v="" aria-pressed="${!set.size}">전체</button>`;
     $('#app').innerHTML = `
       <section class="hero">
-        <div><h1>시계의 진짜 가격, 컬렉터가 만듭니다</h1><p>브랜드·연식·구성품을 누르고, 상세 모델명으로 좁혀 보세요.</p></div>
+        <div><h1>시계의 진짜 가격, 컬렉터가 만듭니다</h1><p>브랜드·연식·구성품을 누르고, 상세 모델명으로 좁혀 보세요. 지금은 수수료 없이 모든 기능이 무료예요.</p></div>
         <div style="margin-left:auto"><a class="btn gold" href="#/new">매물 올리기</a></div>
       </section>
       <div class="tabs"><button type="button" data-kind="sell" class="${buy ? '' : 'on'}">판매 매물</button><button type="button" data-kind="buy" class="${buy ? 'on' : ''}">삽니다 (매입)</button></div>
@@ -311,11 +318,11 @@
       $('#fixSold') && ($('#fixSold').onclick = () => askSold('실제 판매가를 바르게 고쳐 주세요.', l.soldPrice));
       $('#undoSold') && ($('#undoSold').onclick = () => upd({ status: '판매중' }, '다시 진행 중으로 바꿨어요. 시세에서 빠졌어요'));
       $('#del').onclick = () => {
-        $('#ownerBox').innerHTML = `<div class="calc" style="margin-top:12px">이 글을 지울까요? 지우면 되돌릴 수 없고, 판매완료 가격도 시세에서 빠집니다.
+        $('#ownerBox').innerHTML = `<div class="calc" style="margin-top:12px">이 글을 지울까요? 지우면 되돌릴 수 없고 목록과 시세에서 빠집니다.
           <p style="margin:8px 0 0"><button class="btn gold small" id="delOk" type="button">지우기</button> <button class="btn line small" id="delNo" type="button">그만두기</button></p></div>`;
         $('#delNo').onclick = () => { $('#ownerBox').innerHTML = ''; };
         $('#delOk').onclick = async () => {
-          const { error } = await sb.from('listings').delete().eq('id', id);
+          const { error } = await sb.from('listings').update({ deleted: true }).eq('id', id);
           if (error) { toast(errMsg(error)); return; }
           toast('글을 지웠어요'); await loadAll(true); location.hash = '#/my';
         };
@@ -361,11 +368,11 @@
           <div class="fld"><label for="fModel">모델 <span class="req">*</span></label><select id="fModel"></select></div>
         </div>
         <div class="row">
-          <div class="fld"><label for="fRef">모델번호(레퍼런스) <span class="req">*</span></label><input id="fRef" list="refs" value="${esc(v.ref)}" placeholder="예: 126610LN"><datalist id="refs"></datalist><span class="hint">목록에 있는 번호를 넣으면 브랜드·모델·리테일가가 자동으로 채워져요</span></div>
+          <div class="fld"><label for="fRef">모델번호(레퍼런스) <span class="req">*</span></label><input id="fRef" list="refs" value="${esc(v.ref)}" placeholder="예: 126610LN"><datalist id="refs"></datalist><span class="hint">목록에 있는 번호를 넣으면 브랜드·모델이 자동으로 채워져요</span></div>
           <div class="fld"><label for="fYear">${buy ? '원하는 연식 (이후)' : '스탬핑 날짜'} <span class="req">*</span></label><input id="fYear" type="month" value="${esc(v.year)}" placeholder="2023-05"></div>
         </div>
         <div class="row">
-          <div class="fld"><label for="fRetail">리테일가 (만원) <span class="req">*</span></label><input id="fRetail" type="number" min="1" value="${esc(v.retail)}" placeholder="보증서 연도의 공식 매장가"></div>
+          <div class="fld"><label for="fRetail">리테일가 (만원) <span class="req">*</span></label><input id="fRetail" type="number" min="1" value="${esc(v.retail)}" placeholder="보증서 연도의 공식 매장가 (직접 입력)"></div>
           <div class="fld"><label for="fPrice">${buy ? '희망가' : '판매가'} (만원) <span class="req">*</span></label><input id="fPrice" type="number" min="1" value="${esc(v.price)}"></div>
         </div>
         <div class="calc" id="calc"></div>
@@ -421,7 +428,7 @@
         if (hit && hit.ref !== lastHit) {
           lastHit = hit.ref;
           if ($('#fBrand').value !== hit.brand) $('#fBrand').value = hit.brand;
-          v.model = hit.model; fillModels(); $('#fRetail').value = hit.retail; calc();
+          v.model = hit.model; fillModels(); calc();
         }
       };
       $('#fRetail').oninput = calc; $('#fPrice').oninput = calc;
@@ -451,7 +458,7 @@
             const path = `${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
             const { error } = await sb.storage.from('photos').upload(path, p.blob, { contentType: 'image/jpeg', upsert: false });
             if (error) throw error;
-            urls.push(sb.storage.from('photos').getPublicUrl(path).data.publicUrl);
+            p.url = sb.storage.from('photos').getPublicUrl(path).data.publicUrl; delete p.blob; urls.push(p.url);
           }
           $('#submitBtn').textContent = '저장하는 중…';
           const row = toRow(Object.assign(d, { photos: urls }));
@@ -510,9 +517,9 @@
             <div class="fld"><label for="aBizNo">사업자등록번호 <span class="req">*</span></label><input id="aBizNo" placeholder="000-00-00000"><span class="hint">운영진이 확인한 뒤 '인증 협력사' 배지가 붙어요</span></div>
           </div>` : ''}
         <div class="fld"><label for="aEmail">이메일 <span class="req">*</span></label>
-          ${isJoin ? `<div class="inrow"><input id="aEmail" type="email" autocomplete="username"><button type="button" class="btn line small" id="chkEmail">중복확인</button></div><span class="hint" id="emailMsg">비밀번호를 잊었을 때 이 메일로 찾을 수 있어요</span>` : '<input id="aEmail" type="email" autocomplete="username">'}</div>
+          ${isJoin ? `<input id="aEmail" type="email" autocomplete="username"><span class="hint" id="emailMsg">가입 확인과 비밀번호 찾기에 쓰여요. 이미 가입한 이메일이면 가입하기를 누를 때 알려 드려요</span>` : '<input id="aEmail" type="email" autocomplete="username">'}</div>
         <div class="fld"><label for="aPw">비밀번호 <span class="req">*</span></label><input id="aPw" type="password" autocomplete="${isJoin ? 'new-password' : 'current-password'}" minlength="8">${isJoin ? '<span class="hint">8자 이상, 영문과 숫자를 섞어 주세요</span>' : ''}</div>
-        ${isJoin ? '<div class="fld"><label for="aPw2">비밀번호 확인 <span class="req">*</span></label><input id="aPw2" type="password" autocomplete="new-password"><span class="hint" id="pwMsg"></span></div>' : ''}
+        ${isJoin ? '<div class="fld"><label for="aPw2">비밀번호 확인 <span class="req">*</span></label><input id="aPw2" type="password" autocomplete="new-password"><span class="hint" id="pwMsg"></span></div><label class="chk" style="margin-top:14px"><input type="checkbox" id="agree"> (필수) <a href="#/privacy" target="_blank">개인정보 수집·이용</a>과 <a href="#/terms" target="_blank">이용 규칙</a>에 동의해요</label>' : ''}
         <div class="err" id="aerr" role="alert"></div>
         <p style="margin-top:18px"><button class="btn gold" type="submit" id="aBtn" style="width:100%">${isJoin ? '가입하기' : '로그인'}</button></p>
         <p class="note" style="text-align:center">${isJoin ? '이미 회원인가요? <a href="#/login">로그인</a>' : '처음이신가요? <a href="#/join">회원가입</a> · <a href="#/forgot">비밀번호 찾기</a> · <a href="#/resend">확인 메일 다시 받기</a>'}</p>
@@ -522,20 +529,12 @@
       document.querySelectorAll('input[name=ut]').forEach(r => r.onchange = () => { $('#bizF').hidden = document.querySelector('input[name=ut]:checked').value !== '협력사'; });
       const setMsg = (id, ok, txt) => { const el = $('#' + id); el.textContent = txt; el.style.color = ok ? 'var(--ok)' : 'var(--wine)'; };
       $('#aNick').oninput = () => { checked.nick = ''; $('#nickMsg').textContent = ''; };
-      $('#aEmail').oninput = () => { checked.email = ''; };
       $('#chkNick').onclick = async () => {
         const n = $('#aNick').value.trim();
         if (!n) return setMsg('nickMsg', false, '닉네임을 적어 주세요');
         const { data, error } = await sb.rpc('nick_taken', { n });
         if (error) return setMsg('nickMsg', false, errMsg(error));
         if (data) { checked.nick = ''; setMsg('nickMsg', false, '이미 쓰는 닉네임이에요'); } else { checked.nick = n; setMsg('nickMsg', true, '쓸 수 있는 닉네임이에요'); }
-      };
-      $('#chkEmail').onclick = async () => {
-        const e = $('#aEmail').value.trim().toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return setMsg('emailMsg', false, '이메일 형식을 확인해 주세요');
-        const { data, error } = await sb.rpc('email_taken', { e });
-        if (error) return setMsg('emailMsg', false, errMsg(error));
-        if (data) { checked.email = ''; setMsg('emailMsg', false, '이미 가입한 이메일이에요. 로그인하거나 비밀번호 찾기를 써 주세요'); } else { checked.email = e; setMsg('emailMsg', true, '가입할 수 있는 이메일이에요'); }
       };
       const pwCheck = () => { const a = $('#aPw').value, b = $('#aPw2').value; if (!b) { $('#pwMsg').textContent = ''; return; } setMsg('pwMsg', a === b, a === b ? '비밀번호가 같아요' : '비밀번호가 서로 달라요'); };
       $('#aPw').oninput = pwCheck; $('#aPw2').oninput = pwCheck;
@@ -545,16 +544,16 @@
       const email = $('#aEmail').value.trim().toLowerCase(), pw = $('#aPw').value;
       const err = (m) => { $('#aerr').textContent = m; $('#aBtn').disabled = false; };
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err('이메일을 확인해 주세요');
-      if (pw.length < 8) return err('비밀번호는 8자 이상이에요');
+      if (!pw) return err('비밀번호를 적어 주세요');
       $('#aBtn').disabled = true;
       if (isJoin) {
-        if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return err('비밀번호는 영문과 숫자를 섞어 주세요');
+        if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return err('비밀번호는 8자 이상, 영문과 숫자를 섞어 주세요');
         if (pw !== $('#aPw2').value) return err('비밀번호 확인이 서로 달라요');
         const type = document.querySelector('input[name=ut]:checked').value;
         const nick = $('#aNick').value.trim();
         if (!nick) return err('닉네임을 적어 주세요');
         if (checked.nick !== nick) return err('닉네임 중복확인을 눌러 주세요');
-        if (checked.email !== email) return err('이메일 중복확인을 눌러 주세요');
+        if (!$('#agree').checked) return err('개인정보 수집·이용에 동의해 주세요');
         const meta = { nick, type };
         if (type === '협력사') {
           meta.biz_name = $('#aBizName').value.trim(); meta.biz_no = $('#aBizNo').value.trim();
@@ -562,6 +561,7 @@
         }
         const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: meta, emailRedirectTo: SITE() + '#/welcome' } });
         if (error) return err(errMsg(error));
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) return err('이미 가입한 이메일이에요. 로그인하거나 비밀번호 찾기를 써 주세요');
         if (data.session) { await loadSession(); toast('가입했어요'); location.hash = next || '#/'; return; }
         $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>메일을 확인해 주세요</h1>
           <p><b>${esc(email)}</b>로 <b>[컬렉사] 회원가입 확인</b> 메일을 보냈어요. 메일의 '가입 확인하기'를 누르면 가입이 끝나요.</p>
@@ -599,7 +599,7 @@
     };
   }
   function viewReset() {
-    if (!S.user) { $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>링크가 만료됐어요</h1><p>비밀번호 변경 링크는 한 번만, 짧은 시간 동안 쓸 수 있어요. 다시 받아 주세요.</p><p><a class="btn gold" href="#/forgot">비밀번호 찾기 다시 하기</a></p></div>`; return; }
+    if (!S.user || sessionStorage.getItem('cx_recovery') !== '1') { $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>링크가 만료됐어요</h1><p>비밀번호 변경 링크는 한 번만, 짧은 시간 동안 쓸 수 있어요. 다시 받아 주세요.</p><p><a class="btn gold" href="#/forgot">비밀번호 찾기 다시 하기</a></p></div>`; return; }
     $('#app').innerHTML = `
       <form class="form" id="rf" style="max-width:480px" novalidate>
         <h1>새 비밀번호 정하기</h1>
@@ -615,13 +615,12 @@
       if (a !== b) { $('#rerr').textContent = '비밀번호 확인이 서로 달라요'; return; }
       const { error } = await sb.auth.updateUser({ password: a });
       if (error) { $('#rerr').textContent = errMsg(error); return; }
-      toast('비밀번호를 바꿨어요'); location.hash = '#/';
+      sessionStorage.removeItem('cx_recovery'); toast('비밀번호를 바꿨어요'); location.hash = '#/';
     };
   }
   function viewLinkError(desc) {
     $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>링크가 만료됐어요</h1>
       <p>메일 링크는 한 번만, 짧은 시간 동안 쓸 수 있어요. 메일 앱이 링크를 미리 열어 보면 만료되기도 해요. 아래에서 다시 받아 주세요.</p>
-      <p class="note">${esc(desc || '')}</p>
       <p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn gold" href="#/resend">확인 메일 다시 받기</a><a class="btn line" href="#/forgot">비밀번호 찾기</a><a class="btn line" href="#/login">로그인</a></p></div>`;
   }
 
@@ -629,7 +628,7 @@
   function viewMy() {
     if (!S.user) { location.hash = '#/login?next=' + encodeURIComponent('#/my'); return; }
     const u = me() || {};
-    const mine = S.listings.filter(l => l.sellerId === S.user.id).sort((a, b) => b.bumpedAt - a.bumpedAt);
+    const mine = S.listings.filter(l => l.sellerId === S.user.id && !l.deleted).sort((a, b) => b.bumpedAt - a.bumpedAt);
     $('#app').innerHTML = `
       <h1 class="page-h">${esc(u.nick || '')}님의 글</h1>
       <p>${u.type === '협력사' ? (u.verified ? '<span class="badge b-dealer">인증 협력사</span> ' + esc(u.biz_name || '') : '<span class="badge b-wait">사업자 인증 대기</span> 운영진 확인 뒤 글을 올릴 수 있어요') : '개인 회원'}${u.is_admin ? ' · <a href="#/admin">운영 화면</a>' : ''}</p>
@@ -641,7 +640,7 @@
   async function viewAdmin() {
     if (!isAdmin()) { $('#app').innerHTML = '<div class="empty" style="margin-top:30px">운영진만 볼 수 있어요.</div>'; return; }
     const [{ data: waiting }, { data: reps }] = await Promise.all([
-      sb.from('profiles').select('*').eq('type', '협력사').eq('verified', false).order('created_at'),
+      sb.rpc('admin_pending_partners'),
       sb.from('reports').select('*').order('created_at', { ascending: false }).limit(200)
     ]);
     $('#app').innerHTML = `
@@ -649,9 +648,12 @@
       <h2 class="page-h" style="font-size:20px">협력사 인증 대기 ${(waiting || []).length}곳</h2>
       ${(waiting || []).length ? `<table class="ptable"><thead><tr><th>닉네임</th><th>상호</th><th>사업자등록번호</th><th></th></tr></thead><tbody>${waiting.map(w => `<tr><td>${esc(w.nick)}</td><td>${esc(w.biz_name)}</td><td>${esc(w.biz_no)}</td><td><button class="btn small" data-ok="${esc(w.id)}" type="button">인증 승인</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">대기 중인 곳이 없어요.</p>'}
       <h2 class="page-h" style="font-size:20px">신고 ${(reps || []).filter(r => !r.done).length}건 처리 대기</h2>
+      <h2 class="page-h" style="font-size:20px">최근 거래 완료 신고</h2>
+      ${S.trades.length ? `<table class="ptable"><thead><tr><th>신고일</th><th>모델번호</th><th>실거래가</th><th>거래한 달</th><th>신고자</th><th></th></tr></thead><tbody>${S.trades.slice().sort((a, b) => ms(b.created_at) - ms(a.created_at)).slice(0, 50).map(t => `<tr><td>${new Date(t.created_at).toLocaleDateString('ko-KR')}</td><td>${esc(t.ref)}</td><td class="num">${won(t.price)}</td><td>${esc(t.month)}</td><td>${esc((S.profiles.get(t.by_user) || {}).nick || '')}</td><td><button class="btn line small" data-th="${esc(t.id)}" type="button">시세에서 빼기</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">신고된 거래가 없어요.</p>'}
+      <h2 class="page-h" style="font-size:20px">신고 처리 기록</h2>
       ${(reps || []).length ? `<table class="ptable"><thead><tr><th>접수</th><th>글</th><th>사유</th><th>처리</th></tr></thead><tbody>${reps.map(r => {
         const l = S.listings.find(x => x.id === r.listing_id);
-        return `<tr><td>${new Date(r.created_at).toLocaleString('ko-KR')}</td><td>${l ? `<a href="#/item/${esc(l.id)}">${esc(l.brand + ' ' + l.model + ' ' + l.ref)}</a>${l.hidden ? ' (숨김)' : ''}` : '삭제된 글'}</td><td>${esc(r.reason)}</td><td>${r.done ? esc(r.result || '처리함') : `<button class="btn small" data-hide="${esc(r.id)}" data-l="${esc(r.listing_id || '')}" type="button">글 숨기기</button> <button class="btn line small" data-keep="${esc(r.id)}" type="button">문제없음</button>`}</td></tr>`;
+        return `<tr><td>${new Date(r.created_at).toLocaleString('ko-KR')}</td><td>${l ? `<a href="#/item/${esc(l.id)}">${esc(l.brand + ' ' + l.model + ' ' + l.ref)}</a>${l.hidden ? ' (숨김)' : ''}` : '삭제된 글'}</td><td>${esc(r.reason)}</td><td>${r.done ? esc(r.result || '처리함') : `<button class="btn small" data-hide="${esc(r.id)}" data-l="${esc(r.listing_id || '')}" type="button">글 숨기기</button> ${l ? `<button class="btn small" data-ban="${esc(r.id)}" data-u="${esc(l.sellerId)}" type="button">퇴출 (모든 글 숨김)</button> ` : ''}<button class="btn line small" data-keep="${esc(r.id)}" type="button">문제없음</button>`}</td></tr>`;
       }).join('')}</tbody></table>` : '<p class="note">접수된 신고가 없어요.</p>'}`;
     document.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => {
       const { error } = await sb.from('profiles').update({ verified: true }).eq('id', b.dataset.ok);
@@ -664,6 +666,16 @@
     };
     document.querySelectorAll('[data-hide]').forEach(b => b.onclick = () => close(b.dataset.hide, '글 숨김', b.dataset.l));
     document.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => close(b.dataset.keep, '문제없음', null));
+    document.querySelectorAll('[data-ban]').forEach(b => b.onclick = async () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 퇴출할까요? 한 번 더'; return; }
+      const { error } = await sb.rpc('admin_ban', { uid: b.dataset.u, ban: true });
+      if (error) return toast(errMsg(error));
+      close(b.dataset.ban, '회원 퇴출', null);
+    });
+    document.querySelectorAll('[data-th]').forEach(b => b.onclick = async () => {
+      const { error } = await sb.from('trades').update({ hidden: true }).eq('id', b.dataset.th);
+      if (error) return toast(errMsg(error)); toast('시세에서 뺐어요'); await loadAll(true); viewAdmin();
+    });
   }
 
   // ---------- 시세 ----------
@@ -678,12 +690,12 @@
       return rows.get(k);
     };
     for (const l of sold) { const r = row(l.ref, l.brand, l.model); r.deals.push({ price: l.soldPrice, at: l.soldAt, src: '사이트' }); r.retails.push(l.retail); }
-    for (const t of S.trades) { const h = findRef(t.ref); if (!h) continue; row(t.ref).deals.push({ price: t.price, at: ms(t.created_at), src: '신고' }); }
+    for (const t of S.trades) { const h = findRef(t.ref); if (!h) continue; row(t.ref).deals.push({ price: t.price, at: ms(t.month + '-15') || ms(t.created_at), src: '신고' }); }
     for (const l of active) { const k = normRef(l.ref); if (rows.has(k)) rows.get(k).ask.push(l.price); }
     const list = [...rows.values()].map(r => {
       const prices = r.deals.map(d => d.price);
       const avg = Math.round(prices.reduce((a, b) => a + b, 0) / prices.length);
-      const retail = r.catRetail || median(r.retails);
+      const retail = median(r.retails);
       const last = r.deals.slice().sort((a, b) => b.at - a.at)[0];
       const askAvg = r.ask.length ? Math.round(r.ask.reduce((a, b) => a + b, 0) / r.ask.length) : null;
       return Object.assign(r, { n: prices.length, nSite: r.deals.filter(d => d.src === '사이트').length, avg, min: Math.min(...prices), max: Math.max(...prices), retail, last, askAvg, p: pct(avg, retail) });
@@ -715,11 +727,31 @@
       if (!hit) { $('#terr').textContent = '목록에 있는 모델번호를 골라 주세요'; return; }
       if (!(price > 0)) { $('#terr').textContent = '실거래가를 숫자로 적어 주세요'; return; }
       if (!/^\d{4}-\d{2}$/.test(month)) { $('#terr').textContent = '거래한 달을 적어 주세요 (예: 2026-11)'; return; }
-      if (price > hit.retail * 5 || price < hit.retail * 0.2) { $('#terr').textContent = `리테일가(${won(hit.retail)})와 너무 차이 나요. 숫자를 다시 확인해 주세요`; return; }
       const { error } = await sb.from('trades').insert({ ref: hit.ref, price, month });
       if (error) { $('#terr').textContent = errMsg(error); return; }
       toast('실거래가를 신고했어요. 시세에 반영됐어요'); await loadAll(true); viewPrice();
     };
+  }
+
+  // ---------- 개인정보·이용 규칙 ----------
+  function viewDoc(kind) {
+    const privacy = `<h1>개인정보 처리방침</h1>
+      <p class="note">시행일 2026년 12월 2일 · 주식회사 디바이오랩스(컬렉사 거래소)</p>
+      <h3>1. 수집하는 항목</h3><p>이메일, 닉네임, 비밀번호(암호화되어 저장), 회원 유형. 협력사는 상호와 사업자등록번호. 글을 올리면 글 내용과 사진, 본인이 적은 경우의 연락처·거래 지역.</p>
+      <h3>2. 쓰는 목적</h3><p>회원 확인과 로그인, 매물·시세 서비스 제공, 허위·가품 신고 처리와 부정 이용 방지, 협력사 인증.</p>
+      <h3>3. 보관 기간</h3><p>탈퇴하면 지체 없이 파기합니다. 다만 신고 처리 기록 등 관계 법령에 따라 보관해야 하는 정보는 그 기간 동안 보관합니다.</p>
+      <h3>4. 처리 위탁과 국외 이전</h3><p>회원·매물 정보는 Supabase(데이터 보관·로그인, 서버 위치 일본 도쿄)에, 사이트 화면은 GitHub Pages(미국)에 맡겨 운영합니다.</p>
+      <h3>5. 이용자의 권리</h3><p>언제든 내 정보의 열람·정정·삭제·탈퇴를 요청할 수 있어요. 아래 연락처로 알려 주세요.</p>
+      <h3>6. 개인정보 보호책임자</h3><p>송대종 · 1551-0289 · dbiolabs@naver.com</p>`;
+    const terms = `<h1>이용 규칙</h1>
+      <p>1. 컬렉사는 통신판매중개자이며 거래 당사자가 아닙니다. 거래는 판매자와 구매자 사이의 거래이고, 컬렉사는 감정을 직접 하지 않습니다.</p>
+      <p>2. 판매된 물건은 바로 판매완료로 바꿔 주세요. 가격·상태가 바뀌면 바로 고쳐 주세요.</p>
+      <p>3. 없는 물건을 올린 허위·미끼 매물과 가품 매물은 경고 없이 퇴출합니다.</p>
+      <p>4. 연락 방법(전화·카톡·쪽지)은 자유입니다. 거래와 관계없는 개인 연락과 홍보는 금지합니다.</p>
+      <p>5. 끌어올리기는 글마다 24시간에 한 번입니다.</p>
+      <p>6. 실제 판매가와 거래 완료 신고는 컬렉사 시세가 됩니다. 사실과 다른 가격을 적으면 시세에서 빼고 이용을 제한할 수 있습니다.</p>
+      <p>7. 지금은 수수료 없이 모든 기능이 무료입니다. 유료로 바뀌는 기능이 생기면 미리 알려 드립니다.</p>`;
+    $('#app').innerHTML = `<div class="form doc">${kind === 'privacy' ? privacy : terms}</div>`;
   }
 
   // ---------- 상단·라우터 ----------
@@ -739,7 +771,7 @@
       history.replaceState(null, '', location.pathname + '#/'); renderMe(); viewLinkError(p.get('error_description')); return;
     }
     if (/access_token=/.test(h)) {
-      const recovery = /type=recovery/.test(h);
+      const recovery = /type=recovery/.test(h); if (recovery) sessionStorage.setItem('cx_recovery', '1');
       await new Promise(r => setTimeout(r, 300)); await loadSession();
       history.replaceState(null, '', location.pathname + (recovery ? '#/reset' : '#/welcome'));
     }
@@ -759,6 +791,8 @@
     else if (seg[0] === 'edit') { const id = dec(seg[1]); if (id) await viewForm(id); else location.hash = '#/'; }
     else if (seg[0] === 'login') { if (S.user) location.hash = safeNext || '#/'; else viewLogin('login', safeNext); }
     else if (seg[0] === 'join') viewLogin('join', safeNext);
+    else if (seg[0] === 'privacy') viewDoc('privacy');
+    else if (seg[0] === 'terms') viewDoc('terms');
     else if (seg[0] === 'forgot') viewMailForm('forgot');
     else if (seg[0] === 'resend') viewMailForm('resend');
     else if (seg[0] === 'reset') viewReset();
@@ -770,7 +804,7 @@
     renderMe();
   }
   sb.auth.onAuthStateChange((evt) => {
-    if (evt === 'PASSWORD_RECOVERY') { loadSession().then(() => { location.hash = '#/reset'; }); return; }
+    if (evt === 'PASSWORD_RECOVERY') { sessionStorage.setItem('cx_recovery', '1'); loadSession().then(() => { location.hash = '#/reset'; }); return; }
     if (evt === 'SIGNED_IN' || evt === 'SIGNED_OUT') { loadSession().then(renderMe); }
   });
   window.addEventListener('hashchange', route);

@@ -158,3 +158,4 @@ button,input,select,textarea{font:inherit;color:inherit}
 .inrow input{flex:1}
 .inrow .btn{flex:none;white-space:nowrap}
 .checks .chk{white-space:nowrap;flex:none}
+.doc{max-width:760px}.doc h3{margin:22px 0 6px;font-size:16px}.doc p{margin:6px 0;line-height:1.7}
