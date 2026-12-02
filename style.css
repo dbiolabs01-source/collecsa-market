@@ -159,3 +159,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .inrow .btn{flex:none;white-space:nowrap}
 .checks .chk{white-space:nowrap;flex:none}
 .doc{max-width:760px}.doc h3{margin:22px 0 6px;font-size:16px}.doc p{margin:6px 0;line-height:1.7}
+.bq{border:1px dashed var(--line);border-radius:16px;padding:6px 12px;font-size:13px;width:190px;background:#fff}
+.bq:focus{border-color:var(--navy);outline:none}
+@media (max-width:760px){.bq{flex:none;width:170px}}

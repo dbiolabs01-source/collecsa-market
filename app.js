@@ -8,8 +8,8 @@
   const SUPABASE_KEY = 'sb_publishable_80_YmZiV2P6MEFCzFda8Bw_vFNzNQcG'; // 공개용 키 (브라우저에 두는 용도)
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-  const MIN_PHOTOS = 4;
-  const MAX_PHOTOS = 8;
+  const MIN_PHOTOS = 5;
+  const MAX_PHOTOS = 10;
   const PREMIUM_SLOTS = 16;
   const BUMP_HOURS = 24;
 
@@ -46,7 +46,7 @@
   };
   const findRef = (ref) => {
     const q = String(ref || '').trim().toUpperCase();
-    for (const b of window.CATALOG) for (const m of b.models) for (const r of m.refs)
+    for (const b of window.CATALOG) for (const m of (b.models || [])) for (const r of (m.refs || []))
       if (r.ref.toUpperCase() === q) return { brand: b.brand, model: m.name, ref: r.ref, retail: r.retail };
     return null;
   };
@@ -153,10 +153,13 @@
     return arr.slice().sort(by);
   }
 
+  // 예시 매물: 설명이 [예시 매물]로 시작. 시세 계산에서 빼고 카드에 '예시' 표시
+  const isSample = (l) => String(l.desc || '').startsWith('[예시 매물]');
   // ---------- 카드 ----------
   function card(l) {
     const partner = isPartner(seller(l));
     const tags = [
+      isSample(l) ? '<span class="badge b-sold">예시</span>' : '',
       isBuy(l) ? '<span class="badge b-buy">삽니다</span>' : '',
       l.premium && !isBuy(l) && l.status !== '판매완료' ? '<span class="badge b-premium">프리미엄</span>' : '',
       l.status === '예약중' ? `<span class="badge b-rsv">${statusLabel(l)}</span>` : '',
@@ -177,6 +180,16 @@
   }
 
   // ---------- 목록 ----------
+  // 브랜드 찾기: 한글·영문 어느 쪽으로 쳐도 된다
+  const brandOf = (q) => { const k = String(q || '').trim().toLowerCase(); return k ? window.CATALOG.find(b => b.brand.toLowerCase() === k || b.en.toLowerCase() === k) : null; };
+  // 버튼으로 보일 브랜드: 인기 16개 + 매물이 있는 브랜드 + 고른 브랜드
+  const brandBtns = (all) => {
+    const set = new Set(window.CATALOG.filter(b => b.top).slice(0, 16).map(b => b.brand));
+    for (const l of all) set.add(l.brand);
+    for (const b of F.brands) set.add(b);
+    const order = new Map(window.CATALOG.map((b, i) => [b.brand, i]));
+    return [...set].sort((a, b) => (order.get(a) ?? 9999) - (order.get(b) ?? 9999));
+  };
   function viewList(focusMq) {
     const all = listings().filter(l => !l.hidden);
     const filtered = applyFilters(all);
@@ -194,7 +207,7 @@
       </section>
       <div class="tabs"><button type="button" data-kind="sell" class="${buy ? '' : 'on'}">판매 매물</button><button type="button" data-kind="buy" class="${buy ? 'on' : ''}">삽니다 (매입)</button></div>
       <div class="fpanel">
-        <div class="frow"><div class="flab">브랜드</div><div class="fbtns">${allBtn('brand', F.brands)}${window.CATALOG.map(b => btn('brand', b.brand, b.brand, F.brands.has(b.brand), cnt('brand', l => l.brand === b.brand))).join('')}</div></div>
+        <div class="frow"><div class="flab">브랜드</div><div class="fbtns">${allBtn('brand', F.brands)}${brandBtns(all).map(b => btn('brand', b, b, F.brands.has(b), cnt('brand', l => l.brand === b))).join('')}<input id="bq" class="bq" list="allBrands" placeholder="+ 다른 브랜드 (${window.CATALOG.length}개)" autocomplete="off" aria-label="다른 브랜드 찾기"><datalist id="allBrands">${window.CATALOG.map(b => `<option value="${esc(b.brand)}">${b.brand !== b.en ? esc(b.en) : ''}</option>`).join('')}</datalist></div></div>
         <div class="frow"><div class="flab">연식</div><div class="fbtns">${allBtn('year', F.years)}${YEAR_BTNS.map(y => btn('year', y, yearLabel(y), F.years.has(y), cnt('year', l => yearKey(l) === y))).join('')}</div></div>
         <div class="frow"><div class="flab">구성품</div><div class="fbtns">${allBtn('comp', F.comps)}${COMP_BTNS.map(([k, t]) => btn('comp', k, t, F.comps.has(k), cnt('comp', l => compOf(l) === k))).join('')}</div></div>
         <div class="frow"><div class="flab"><label for="mq">상세 모델</label></div><div class="fbtns" style="flex:1"><input id="mq" class="mq" type="search" value="${esc(F.mq)}" placeholder="모델명·레퍼런스를 치면 바로 좁혀져요 (예: 서브마리너 데이트, 126610, 노틸러스)" autocomplete="off"></div></div>
@@ -227,6 +240,7 @@
     const sets = { brand: F.brands, year: F.years, comp: F.comps };
     document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => { const set = sets[b.dataset.g], v = b.dataset.v; if (!v) set.clear(); else set.has(v) ? set.delete(v) : set.add(v); rerender(); });
     $('#mq').oninput = (e) => { F.mq = e.target.value; viewList(true); };
+    $('#bq').onchange = (e) => { const b = brandOf(e.target.value); if (b) { F.brands.add(b.brand); F.showAllBrands = false; rerender(); } };
     if (focusMq) { const m = $('#mq'); m.focus(); m.setSelectionRange(m.value.length, m.value.length); }
     $('#filters').addEventListener('change', (e) => {
       const t = e.target;
@@ -364,8 +378,8 @@
         ${ex ? '' : `<div class="tabs" style="margin:10px 0 0"><button type="button" data-k="sell" class="${buy ? '' : 'on'}">팝니다</button><button type="button" data-k="buy" class="${buy ? 'on' : ''}">삽니다 (매입)</button></div>`}
         <p class="note">${buy ? '찾는 시계와 희망가를 적어 주세요. 모델번호·리테일가·희망가를 빠뜨리면 올라가지 않아요.' : '모델번호·리테일가·판매가를 빠뜨리면 올라가지 않아요. 판매되면 바로 판매완료로 바꿔 주세요. 없는 물건(허위·미끼)이나 가품 매물은 즉시 퇴출됩니다.'}</p>
         <div class="row">
-          <div class="fld"><label for="fBrand">브랜드 <span class="req">*</span></label><select id="fBrand"><option value="">선택</option>${window.CATALOG.map(b => `<option ${v.brand === b.brand ? 'selected' : ''}>${esc(b.brand)}</option>`).join('')}</select></div>
-          <div class="fld"><label for="fModel">모델 <span class="req">*</span></label><select id="fModel"></select></div>
+          <div class="fld"><label for="fBrand">브랜드 <span class="req">*</span></label><select id="fBrand"><option value="">선택</option><optgroup label="인기 브랜드">${window.CATALOG.filter(b => b.top).map(b => `<option value="${esc(b.brand)}" ${v.brand === b.brand ? 'selected' : ''}>${esc(b.brand)}${b.brand !== b.en ? ' · ' + esc(b.en) : ''}</option>`).join('')}</optgroup><optgroup label="전체 브랜드 (A~Z)">${window.CATALOG.filter(b => !b.top).slice().sort((a, b) => a.en.localeCompare(b.en)).map(b => `<option value="${esc(b.brand)}" ${v.brand === b.brand ? 'selected' : ''}>${esc(b.en)}${b.brand !== b.en ? ' · ' + esc(b.brand) : ''}</option>`).join('')}</optgroup></select></div>
+          <div class="fld"><label for="fModel">모델 <span class="req">*</span></label><input id="fModel" list="models" value="${esc(v.model)}" placeholder="목록에서 고르거나 직접 입력" autocomplete="off"><datalist id="models"></datalist></div>
         </div>
         <div class="row">
           <div class="fld"><label for="fRef">모델번호(레퍼런스) <span class="req">*</span></label><input id="fRef" list="refs" value="${esc(v.ref)}" placeholder="예: 126610LN"><datalist id="refs"></datalist><span class="hint">목록에 있는 번호를 넣으면 브랜드·모델이 자동으로 채워져요</span></div>
@@ -392,7 +406,7 @@
       bind(minPh, buy);
     };
     const collect = (buy) => ({
-      kind, brand: $('#fBrand').value, model: $('#fModel').value, ref: normRef($('#fRef').value), year: $('#fYear').value.trim(),
+      kind, brand: $('#fBrand').value, model: $('#fModel').value.trim(), ref: normRef($('#fRef').value), year: $('#fYear').value.trim(),
       retail: Number($('#fRetail').value), price: Number($('#fPrice').value),
       box: $('#fBox2').checked, papers: $('#fPapers2').checked, condition: Number($('#fCond2').value),
       region: $('#fRegion').value.trim(),
@@ -404,13 +418,14 @@
       document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { Object.assign(v, collect(kind === 'buy')); kind = b.dataset.k; draw(); });
       const fillModels = () => {
         const b = window.CATALOG.find(x => x.brand === $('#fBrand').value);
-        $('#fModel').innerHTML = '<option value="">선택</option>' + (b ? b.models.map(m => `<option ${v.model === m.name ? 'selected' : ''}>${esc(m.name)}</option>`).join('') : '');
+        $('#models').innerHTML = b ? (b.models || []).map(m => `<option value="${esc(m.name)}">`).join('') : '';
+        $('#fModel').value = v.model || '';
         fillRefs();
       };
       const fillRefs = () => {
         const b = window.CATALOG.find(x => x.brand === $('#fBrand').value);
-        const m = b && b.models.find(x => x.name === $('#fModel').value);
-        $('#refs').innerHTML = m ? m.refs.map(r => `<option value="${esc(r.ref)}">`).join('') : '';
+        const m = b && (b.models || []).find(x => x.name === $('#fModel').value.trim());
+        $('#refs').innerHTML = m ? (m.refs || []).map(r => `<option value="${esc(r.ref)}">`).join('') : '';
       };
       const calc = () => {
         const x = pct(Number($('#fPrice').value), Number($('#fRetail').value));
@@ -421,7 +436,7 @@
         document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { photos.splice(Number(b.dataset.del), 1); drawPhotos(); });
       };
       $('#fBrand').onchange = () => { v.model = ''; fillModels(); };
-      $('#fModel').onchange = () => { v.model = $('#fModel').value; fillRefs(); };
+      $('#fModel').oninput = () => { v.model = $('#fModel').value.trim(); fillRefs(); };
       let lastHit = (findRef(v.ref) || {}).ref;
       $('#fRef').oninput = () => {
         const hit = findRef($('#fRef').value);
@@ -697,7 +712,7 @@
 
   // ---------- 시세 ----------
   function viewPrice() {
-    const all = S.listings.filter(l => !l.hidden);
+    const all = S.listings.filter(l => !l.hidden && !isSample(l));
     const sold = all.filter(l => !isBuy(l) && l.status === '판매완료' && l.soldPrice);
     const active = all.filter(l => !isBuy(l) && l.status !== '판매완료');
     const rows = new Map();
@@ -717,7 +732,7 @@
       const askAvg = r.ask.length ? Math.round(r.ask.reduce((a, b) => a + b, 0) / r.ask.length) : null;
       return Object.assign(r, { n: prices.length, nSite: r.deals.filter(d => d.src === '사이트').length, avg, min: Math.min(...prices), max: Math.max(...prices), retail, last, askAvg, p: pct(avg, retail) });
     }).sort((a, b) => (b.p ?? -1e9) - (a.p ?? -1e9));
-    const refOpts = window.CATALOG.flatMap(b => b.models.flatMap(m => m.refs.map(r => `<option value="${esc(r.ref)}">${esc(b.brand + ' ' + m.name)}</option>`))).join('');
+    const refOpts = window.CATALOG.flatMap(b => (b.models || []).flatMap(m => (m.refs || []).map(r => `<option value="${esc(r.ref)}">${esc(b.brand + ' ' + m.name)}</option>`))).join('');
     $('#app').innerHTML = `
       <h1 class="page-h">국내 실거래 시세</h1>
       <p class="note">컬렉사에서 판매완료된 실제 판매가와 회원이 신고한 실거래가로 만듭니다. 해외 추정가는 넣지 않아요. 지금 판매 중인 호가는 '판매중 평균' 칸에 따로 보여 드려요.</p>
