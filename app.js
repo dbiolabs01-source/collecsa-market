@@ -618,6 +618,23 @@
       sessionStorage.removeItem('cx_recovery'); toast('비밀번호를 바꿨어요'); location.hash = '#/';
     };
   }
+  // 메일 링크는 이 화면만 연다. 실제 확인은 버튼을 눌러야 일어나서, 메일 앱이 링크를 미리 열어 봐도 만료되지 않는다.
+  function viewConfirm(th, type) {
+    const ok = ['signup', 'email', 'recovery', 'email_change', 'invite'];
+    if (!th || !ok.includes(type)) { viewLinkError(); return; }
+    const isRec = type === 'recovery';
+    $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>${isRec ? '비밀번호 바꾸기' : type === 'email_change' ? '이메일 변경 확인' : '가입 확인'}</h1>
+      <p>${isRec ? '아래 버튼을 누르면 새 비밀번호를 정하는 화면으로 가요.' : '아래 버튼을 누르면 확인이 끝나고 바로 로그인돼요.'}</p>
+      <p><button class="btn gold" id="cfm" type="button">${isRec ? '새 비밀번호 정하기' : '확인하고 시작하기'}</button></p></div>`;
+    $('#cfm').onclick = async () => {
+      $('#cfm').disabled = true;
+      const { error } = await sb.auth.verifyOtp({ token_hash: th, type });
+      if (error) { viewLinkError(); return; }
+      await loadSession();
+      if (isRec) { sessionStorage.setItem('cx_recovery', '1'); location.hash = '#/reset'; }
+      else { toast(type === 'email_change' ? '이메일을 바꿨어요' : '가입이 끝났어요. 환영해요'); location.hash = '#/'; }
+    };
+  }
   function viewLinkError(desc) {
     $('#app').innerHTML = `<div class="form" style="max-width:480px"><h1>링크가 만료됐어요</h1>
       <p>메일 링크는 한 번만, 짧은 시간 동안 쓸 수 있어요. 메일 앱이 링크를 미리 열어 보면 만료되기도 해요. 아래에서 다시 받아 주세요.</p>
@@ -795,6 +812,7 @@
     else if (seg[0] === 'terms') viewDoc('terms');
     else if (seg[0] === 'forgot') viewMailForm('forgot');
     else if (seg[0] === 'resend') viewMailForm('resend');
+    else if (seg[0] === 'confirm') viewConfirm(params.get('th'), params.get('type'));
     else if (seg[0] === 'reset') viewReset();
     else if (seg[0] === 'welcome') { if (S.user) { toast('가입이 끝났어요. 환영해요'); location.hash = '#/'; } else viewLogin('login', null); }
     else if (seg[0] === 'my') viewMy();
