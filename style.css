@@ -162,3 +162,5 @@ button,input,select,textarea{font:inherit;color:inherit}
 .bq{border:1px dashed var(--line);border-radius:16px;padding:6px 12px;font-size:13px;width:190px;background:#fff}
 .bq:focus{border-color:var(--navy);outline:none}
 @media (max-width:760px){.bq{flex:none;width:170px}}
+.b-sample{background:#c47a00;color:#fff}
+.sample-warn{background:#fff6e0;border:1px solid #e8b44a;border-radius:4px;padding:10px 14px;margin:8px 0 14px;font-size:14px;line-height:1.55}

@@ -154,12 +154,13 @@
   }
 
   // 예시 매물: 설명이 [예시 매물]로 시작. 시세 계산에서 빼고 카드에 '예시' 표시
-  const isSample = (l) => String(l.desc || '').startsWith('[예시 매물]');
+  const SAMPLE_SELLER = '2f48094e-fdf4-4d13-bf76-905789afbd60';
+  const isSample = (l) => l.sellerId === SAMPLE_SELLER && String(l.desc || '').startsWith('[예시 매물]');
   // ---------- 카드 ----------
   function card(l) {
     const partner = isPartner(seller(l));
     const tags = [
-      isSample(l) ? '<span class="badge b-sold">예시</span>' : '',
+      isSample(l) ? '<span class="badge b-sample">예시</span>' : '',
       isBuy(l) ? '<span class="badge b-buy">삽니다</span>' : '',
       l.premium && !isBuy(l) && l.status !== '판매완료' ? '<span class="badge b-premium">프리미엄</span>' : '',
       l.status === '예약중' ? `<span class="badge b-rsv">${statusLabel(l)}</span>` : '',
@@ -181,11 +182,12 @@
 
   // ---------- 목록 ----------
   // 브랜드 찾기: 한글·영문 어느 쪽으로 쳐도 된다
-  const brandOf = (q) => { const k = String(q || '').trim().toLowerCase(); return k ? window.CATALOG.find(b => b.brand.toLowerCase() === k || b.en.toLowerCase() === k) : null; };
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+  const brandOf = (q) => { const k = norm(q); if (!k) return null; const C = window.CATALOG;
+    return C.find(b => norm(b.brand) === k || norm(b.en) === k) || C.find(b => norm(b.brand).startsWith(k) || norm(b.en).startsWith(k)) || C.find(b => norm(b.brand).includes(k) || norm(b.en).includes(k)) || null; };
   // 버튼으로 보일 브랜드: 인기 16개 + 매물이 있는 브랜드 + 고른 브랜드
   const brandBtns = (all) => {
     const set = new Set(window.CATALOG.filter(b => b.top).slice(0, 16).map(b => b.brand));
-    for (const l of all) set.add(l.brand);
     for (const b of F.brands) set.add(b);
     const order = new Map(window.CATALOG.map((b, i) => [b.brand, i]));
     return [...set].sort((a, b) => (order.get(a) ?? 9999) - (order.get(b) ?? 9999));
@@ -240,7 +242,7 @@
     const sets = { brand: F.brands, year: F.years, comp: F.comps };
     document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => { const set = sets[b.dataset.g], v = b.dataset.v; if (!v) set.clear(); else set.has(v) ? set.delete(v) : set.add(v); rerender(); });
     $('#mq').oninput = (e) => { F.mq = e.target.value; viewList(true); };
-    $('#bq').onchange = (e) => { const b = brandOf(e.target.value); if (b) { F.brands.add(b.brand); F.showAllBrands = false; rerender(); } };
+    $('#bq').onchange = (e) => { const b = brandOf(e.target.value); if (b) { F.brands.add(b.brand); rerender(); } else { e.target.value = ''; toast('그 이름의 브랜드를 못 찾았어요. 목록에서 골라 주세요'); } };
     if (focusMq) { const m = $('#mq'); m.focus(); m.setSelectionRange(m.value.length, m.value.length); }
     $('#filters').addEventListener('change', (e) => {
       const t = e.target;
@@ -257,6 +259,7 @@
   async function viewItem(id) {
     let l = S.listings.find(x => x.id === id);
     if (!l) { const { data } = await sb.from('listings').select('*').eq('id', id).maybeSingle(); l = data ? fromRow(data) : null; }
+    if (l && l.deleted) l = null;
     if (!l) { $('#app').innerHTML = `<div class="empty" style="margin-top:30px">글을 찾을 수 없어요. <a href="#/">목록으로</a></div>`; return; }
     const s = seller(l);
     const mine = !!(S.user && S.user.id === l.sellerId);
@@ -265,6 +268,7 @@
     const canBump = mine && !done && Date.now() >= nextBump;
     $('#app').innerHTML = `
       <p style="margin-top:18px"><a href="#/">← ${buy ? '매입 글' : '매물'} 목록</a></p>
+      ${isSample(l) ? '<div class="sample-warn"><b>예시 글이에요.</b> 거래소 화면을 보여 주려고 운영진이 올린 글이라 실제로 파는 시계가 아니고, 가격·리테일가도 지어낸 숫자예요. 사진은 같은 브랜드의 자유 이용 참고 사진이라 글의 모델과 다를 수 있어요.</div>' : ''}
       <div class="detail">
         <div class="gallery">
           <div class="main">${l.photos[0] ? `<img id="mainPh" src="${esc(l.photos[0])}" alt="${esc(l.model)}">` : ''}</div>
@@ -288,7 +292,7 @@
             <tr><th>등록</th><td>${new Date(l.createdAt).toLocaleDateString('ko-KR')} · 끌어올림 ${ago(l.bumpedAt)}</td></tr>
           </table>
           ${l.desc ? `<p style="white-space:pre-wrap">${esc(l.desc)}</p>` : ''}
-          <div class="seller"><b>${esc(s.nick)}</b>${isPartner(s) ? '<span class="badge b-dealer">인증 협력사</span>' : '<span class="note">개인 회원</span>'}<span class="note" style="margin-left:auto">진행 중인 글 ${S.listings.filter(x => x.sellerId === l.sellerId && x.status !== '판매완료' && !x.hidden).length}개</span></div>
+          <div class="seller"><b>${esc(s.nick)}</b>${isPartner(s) ? '<span class="badge b-dealer">인증 협력사</span>' : '<span class="note">개인 회원</span>'}<span class="note" style="margin-left:auto">진행 중인 글 ${S.listings.filter(x => x.sellerId === l.sellerId && x.status !== '판매완료' && !x.hidden && !x.deleted).length}개</span></div>
           ${mine ? `
             <div class="owner-tools">
               ${!done ? `<button class="btn line small" id="bump" ${canBump ? '' : 'disabled'}>끌어올리기</button>` : ''}
@@ -371,7 +375,7 @@
     let busy = false;
     const draw = () => {
       const buy = kind === 'buy';
-      const minPh = buy ? 1 : MIN_PHOTOS;
+      const minPh = buy ? 1 : (ex && ex.kind === 'sell' ? Math.min(MIN_PHOTOS, Math.max(1, ex.photos.length)) : MIN_PHOTOS);
       $('#app').innerHTML = `
       <form class="form" id="lf" novalidate>
         <h1>${ex ? '글 수정' : buy ? '삽니다 (매입) 글 쓰기' : '매물 등록'}</h1>
@@ -712,7 +716,7 @@
 
   // ---------- 시세 ----------
   function viewPrice() {
-    const all = S.listings.filter(l => !l.hidden && !isSample(l));
+    const all = S.listings.filter(l => !l.hidden && !l.deleted && !isSample(l));
     const sold = all.filter(l => !isBuy(l) && l.status === '판매완료' && l.soldPrice);
     const active = all.filter(l => !isBuy(l) && l.status !== '판매완료');
     const rows = new Map();
@@ -778,7 +782,7 @@
     const terms = `<h1>이용 규칙</h1>
       <p>1. 컬렉사는 통신판매중개자이며 거래 당사자가 아닙니다. 거래는 판매자와 구매자 사이의 거래이고, 컬렉사는 감정을 직접 하지 않습니다.</p>
       <p>2. 판매된 물건은 바로 판매완료로 바꿔 주세요. 가격·상태가 바뀌면 바로 고쳐 주세요.</p>
-      <p>3. 없는 물건을 올린 허위·미끼 매물과 가품 매물은 경고 없이 퇴출합니다.</p>
+      <p>3. 없는 물건을 올린 허위·미끼 매물과 가품 매물은 경고 없이 퇴출합니다. 단, 운영진이 화면 안내용으로 올린 글은 '예시' 표시를 붙이고 시세 계산에서 빼며, 실매물이 충분히 모이면 내립니다.</p>
       <p>4. 연락 방법(전화·카톡·쪽지)은 자유입니다. 거래와 관계없는 개인 연락과 홍보는 금지합니다.</p>
       <p>5. 끌어올리기는 글마다 24시간에 한 번입니다.</p>
       <p>6. 실제 판매가와 거래 완료 신고는 컬렉사 시세가 됩니다. 사실과 다른 가격을 적으면 시세에서 빼고 이용을 제한할 수 있습니다.</p>
