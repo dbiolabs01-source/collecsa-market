@@ -59,16 +59,19 @@
   const ms = (t) => t ? new Date(t).getTime() : null;
 
   // ---------- 데이터 ----------
+  const MATS = ['스틸', '콤비', '금통', '화이트골드', '플래티넘'];
+  const BANDS = ['가죽', '스틸', '콤비', '금통', '화이트골드', '플래티넘', '러버·기타'];
   const S = { user: null, profile: null, profiles: new Map(), listings: [], trades: [], loadedAt: 0 };
   const fromRow = (r) => ({
     id: r.id, kind: r.kind, sellerId: r.seller_id, brand: r.brand, model: r.model, ref: r.ref, year: r.year,
-    retail: r.retail, price: r.price, box: r.box, papers: r.papers, condition: r.condition, polished: r.polished,
+    retail: r.retail, price: r.price, caseMat: r.case_mat || '', band: r.band || '', box: r.box, papers: r.papers, condition: r.condition, polished: r.polished,
     service: r.service, trade: r.trade || [], region: r.region, contact: r.contact, desc: r.description,
     photos: r.photos || [], status: r.status, premium: r.premium, hidden: r.hidden, deleted: r.deleted,
     soldPrice: r.sold_price, soldAt: ms(r.sold_at), createdAt: ms(r.created_at), bumpedAt: ms(r.bumped_at)
   });
   const toRow = (d) => ({
     kind: d.kind, brand: d.brand, model: d.model, ref: d.ref, year: d.year, retail: d.retail, price: d.price,
+    case_mat: d.caseMat || null, band: d.band || null,
     box: d.box, papers: d.papers, condition: d.condition, polished: d.polished, service: d.service, trade: d.trade,
     region: d.region, contact: d.contact, description: d.desc, photos: d.photos
   });
@@ -106,7 +109,7 @@
   const COMP_BTNS = [['full', '풀구성 (박스+보증서)'], ['papers', '보증서만'], ['box', '박스만'], ['none', '단품']];
   const compOf = (l) => l.box && l.papers ? 'full' : l.papers ? 'papers' : l.box ? 'box' : 'none';
   const yearKey = (l) => { const y = parseInt(String(l.year).slice(0, 4), 10); return y >= THIS_YEAR - 6 ? String(y) : 'old'; };
-  const F = { kind: 'sell', mq: '', brands: new Set(), years: new Set(), comps: new Set(), pMin: '', pMax: '', cond: '', seller: '전체', status: '판매중', sort: 'recent', open: false };
+  const F = { kind: 'sell', mq: '', brands: new Set(), years: new Set(), comps: new Set(), mats: new Set(), bands: new Set(), pMin: '', pMax: '', cond: '', seller: '전체', status: '판매중', sort: 'recent', open: false };
   function inScope(l) {
     if ((F.kind === 'buy') !== isBuy(l)) return false;
     if (F.status === '판매중' && l.status === '판매완료') return false;
@@ -120,6 +123,8 @@
       if (skip !== 'brand' && F.brands.size && !F.brands.has(l.brand)) return false;
       if (skip !== 'year' && F.years.size && !F.years.has(yearKey(l))) return false;
       if (skip !== 'comp' && F.comps.size && !F.comps.has(compOf(l))) return false;
+      if (skip !== 'mat' && F.mats.size && !(F.mats.has(l.caseMat) || (isBuy(l) && l.caseMat === '상관없음'))) return false;
+      if (skip !== 'band' && F.bands.size && !(F.bands.has(l.band) || (isBuy(l) && l.band === '상관없음'))) return false;
       const pr = effPrice(l);
       if (F.pMin !== '' && pr < Number(F.pMin)) return false;
       if (F.pMax !== '' && pr > Number(F.pMax)) return false;
@@ -157,6 +162,14 @@
   const SAMPLE_SELLER = '2f48094e-fdf4-4d13-bf76-905789afbd60';
   const isSample = (l) => l.sellerId === SAMPLE_SELLER && String(l.desc || '').startsWith('[예시 매물]');
   // ---------- 카드 ----------
+  const matLabel = (l) => {
+    const any = (x) => !x || x === '상관없음';
+    if (any(l.caseMat) && any(l.band)) return '소재 무관';
+    if (l.caseMat === l.band) return l.caseMat;
+    const c = any(l.caseMat) ? '케이스 무관' : l.caseMat + ' 케이스';
+    const b = any(l.band) ? '줄 무관' : l.band + (l.band === '가죽' || l.band === '러버·기타' ? ' 줄' : ' 브레이슬릿');
+    return c + ' · ' + b;
+  };
   function card(l) {
     const partner = isPartner(seller(l));
     const tags = [
@@ -173,7 +186,7 @@
       <div class="bd">
         <div class="bn">${esc(l.brand)}</div>
         <div class="mn">${esc(l.model)}</div>
-        <div class="rf">${esc(l.ref)} · ${esc(String(l.year).slice(0, 4))}년${isBuy(l) ? ' 이후' : ''}</div>
+        <div class="rf">${esc(l.ref)} · ${esc(String(l.year).slice(0, 4))}년${isBuy(l) ? ' 이후' : ''}${l.caseMat ? ' · ' + esc(matLabel(l)) : ''}</div>
         <div class="pr">${isBuy(l) ? '<span class="note">희망가 </span>' : ''}${won(pr)}</div>
         ${pctHtml(pct(pr, l.retail))}
         <div class="meta">${partner ? '<span class="badge b-dealer">인증 협력사</span>' : '<span>개인</span>'}<span>${l.box ? '박스' : '박스 없음'} · ${l.papers ? '보증서' : '보증서 없음'}</span><span>${ago(l.bumpedAt)}</span></div>
@@ -212,6 +225,8 @@
         <div class="frow"><div class="flab">브랜드</div><div class="fbtns">${allBtn('brand', F.brands)}${brandBtns(all).map(b => btn('brand', b, b, F.brands.has(b), cnt('brand', l => l.brand === b))).join('')}<input id="bq" class="bq" list="allBrands" placeholder="+ 다른 브랜드 (${window.CATALOG.length}개)" autocomplete="off" aria-label="다른 브랜드 찾기"><datalist id="allBrands">${window.CATALOG.map(b => `<option value="${esc(b.brand)}">${b.brand !== b.en ? esc(b.en) : ''}</option>`).join('')}</datalist></div></div>
         <div class="frow"><div class="flab">연식</div><div class="fbtns">${allBtn('year', F.years)}${YEAR_BTNS.map(y => btn('year', y, yearLabel(y), F.years.has(y), cnt('year', l => yearKey(l) === y))).join('')}</div></div>
         <div class="frow"><div class="flab">구성품</div><div class="fbtns">${allBtn('comp', F.comps)}${COMP_BTNS.map(([k, t]) => btn('comp', k, t, F.comps.has(k), cnt('comp', l => compOf(l) === k))).join('')}</div></div>
+        <div class="frow"><div class="flab">케이스</div><div class="fbtns">${allBtn('mat', F.mats)}${MATS.map(m => btn('mat', m, m, F.mats.has(m), cnt('mat', l => l.caseMat === m || (isBuy(l) && l.caseMat === '상관없음')))).join('')}</div></div>
+        <div class="frow"><div class="flab">브레이슬릿</div><div class="fbtns">${allBtn('band', F.bands)}${BANDS.map(m => btn('band', m, m, F.bands.has(m), cnt('band', l => l.band === m || (isBuy(l) && l.band === '상관없음')))).join('')}</div></div>
         <div class="frow"><div class="flab"><label for="mq">상세 모델</label></div><div class="fbtns" style="flex:1"><input id="mq" class="mq" type="search" value="${esc(F.mq)}" placeholder="모델명·레퍼런스를 치면 바로 좁혀져요 (예: 서브마리너 데이트, 126610, 노틸러스)" autocomplete="off"></div></div>
       </div>
       <div class="layout">
@@ -239,7 +254,7 @@
       </div>`;
     const rerender = () => viewList();
     document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { F.kind = b.dataset.kind; rerender(); });
-    const sets = { brand: F.brands, year: F.years, comp: F.comps };
+    const sets = { brand: F.brands, year: F.years, comp: F.comps, mat: F.mats, band: F.bands };
     document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => { const set = sets[b.dataset.g], v = b.dataset.v; if (!v) set.clear(); else set.has(v) ? set.delete(v) : set.add(v); rerender(); });
     $('#mq').oninput = (e) => { F.mq = e.target.value; viewList(true); };
     $('#bq').onchange = (e) => { const b = brandOf(e.target.value); if (b) { F.brands.add(b.brand); rerender(); } else { e.target.value = ''; toast('그 이름의 브랜드를 못 찾았어요. 목록에서 골라 주세요'); } };
@@ -250,7 +265,7 @@
       else if (t.id === 'fCond') F.cond = t.value; else if (['pMin', 'pMax'].includes(t.id)) F[t.id] = t.value;
       rerender();
     });
-    $('#clearF').onclick = () => { Object.assign(F, { mq: '', pMin: '', pMax: '', cond: '', seller: '전체', status: '판매중' }); F.brands.clear(); F.years.clear(); F.comps.clear(); rerender(); };
+    $('#clearF').onclick = () => { Object.assign(F, { mq: '', pMin: '', pMax: '', cond: '', seller: '전체', status: '판매중' }); F.brands.clear(); F.years.clear(); F.comps.clear(); F.mats.clear(); F.bands.clear(); rerender(); };
     $('#sort').onchange = (e) => { F.sort = e.target.value; rerender(); };
     $('#ftoggle').onclick = () => { F.open = !F.open; rerender(); };
   }
@@ -284,6 +299,8 @@
           ${done && l.soldPrice ? `<p><b>실제 판매가 ${won(l.soldPrice)}</b> · ${pctHtml(pct(l.soldPrice, l.retail))}</p>` : ''}
           <table class="spec">
             <tr><th>${buy ? '원하는 연식' : '스탬핑 날짜'}</th><td>${esc(l.year)}${buy ? ' 이후' : ''}</td></tr>
+            <tr><th>케이스 소재</th><td>${esc(l.caseMat || '미기재')}${buy && l.caseMat && l.caseMat !== '상관없음' ? ' (원하는 조건)' : ''}</td></tr>
+            <tr><th>브레이슬릿</th><td>${esc(l.band || '미기재')}${buy && l.band && l.band !== '상관없음' ? ' (원하는 조건)' : ''}</td></tr>
             <tr><th>구성품</th><td>박스 ${l.box ? 'O' : 'X'} · 보증서 ${l.papers ? 'O' : 'X'}${buy ? ' (원하는 조건)' : ''}</td></tr>
             <tr><th>상태 점수</th><td>${esc(l.condition)} / 10${buy ? ' 이상' : ''}</td></tr>
             ${buy ? '' : `<tr><th>폴리싱</th><td>${esc(l.polished)}</td></tr><tr><th>오버홀·수리</th><td>${esc(l.service)}</td></tr>`}
@@ -394,6 +411,10 @@
           <div class="fld"><label for="fPrice">${buy ? '희망가' : '판매가'} (만원) <span class="req">*</span></label><input id="fPrice" type="number" min="1" value="${esc(v.price)}"></div>
         </div>
         <div class="calc" id="calc"></div>
+        <div class="row">
+          <div class="fld"><label for="fMat">케이스 소재 <span class="req">*</span></label><select id="fMat"><option value="">선택</option>${(buy ? MATS.concat('상관없음') : MATS).map(m => `<option ${v.caseMat === m ? 'selected' : ''}>${m}</option>`).join('')}</select><span class="hint">콤비 = 스틸+금, 금통 = 옐로·로즈 골드 포함</span></div>
+          <div class="fld"><label for="fBand">브레이슬릿 <span class="req">*</span></label><select id="fBand"><option value="">선택</option>${(buy ? BANDS.concat('상관없음') : BANDS).map(m => `<option ${v.band === m ? 'selected' : ''}>${m}</option>`).join('')}</select><span class="hint">러버·기타 = 러버·직물(나토) 줄 등</span></div>
+        </div>
         <div class="row3">
           <div class="fld"><label>구성품${buy ? ' (원하는 조건)' : ''}</label><div class="checks"><label class="chk"><input type="checkbox" id="fBox2" ${v.box ? 'checked' : ''}>박스</label><label class="chk"><input type="checkbox" id="fPapers2" ${v.papers ? 'checked' : ''}>보증서</label></div></div>
           <div class="fld"><label for="fCond2">상태 점수${buy ? ' (이상)' : ' (10점 만점)'}</label><select id="fCond2">${[10, 9, 8, 7, 6, 5].map(n => `<option value="${n}" ${Number(v.condition) === n ? 'selected' : ''}>${n}점${n === 10 ? ' · 미착용' : n === 9 ? ' · 생활기스 거의 없음' : n === 8 ? ' · 생활기스 있음' : ' · 찍힘·깊은 기스'}</option>`).join('')}</select></div>
@@ -411,7 +432,7 @@
     };
     const collect = (buy) => ({
       kind, brand: $('#fBrand').value, model: $('#fModel').value.trim(), ref: normRef($('#fRef').value), year: $('#fYear').value.trim(),
-      retail: Number($('#fRetail').value), price: Number($('#fPrice').value),
+      retail: Number($('#fRetail').value), price: Number($('#fPrice').value), caseMat: $('#fMat').value, band: $('#fBand').value,
       box: $('#fBox2').checked, papers: $('#fPapers2').checked, condition: Number($('#fCond2').value),
       region: $('#fRegion').value.trim(),
       polished: buy ? '없음' : ($('#fPol').value.trim() || '없음'), service: buy ? '없음' : ($('#fSvc').value.trim() || '없음'),
@@ -464,6 +485,7 @@
         const miss = [];
         if (!d.brand) miss.push('브랜드'); if (!d.model) miss.push('모델'); if (!d.ref) miss.push('모델번호');
         if (!/^\d{4}-\d{2}$/.test(d.year)) miss.push(buy ? '원하는 연식(예: 2023-05)' : '스탬핑 날짜(예: 2023-05)');
+        if (!d.caseMat) miss.push('케이스 소재'); if (!d.band) miss.push('브레이슬릿');
         if (!(d.retail > 0)) miss.push('리테일가'); if (!(d.price > 0)) miss.push(buy ? '희망가' : '판매가');
         if (photos.length < minPh) miss.push(`사진 ${minPh}장 이상 (지금 ${photos.length}장)`);
         if (miss.length) { $('#ferr').textContent = '빠지거나 틀린 칸: ' + miss.join(', '); return; }
